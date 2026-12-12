@@ -1,0 +1,26 @@
+# Local project context
+Context.md
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Environment and secrets
+.env
+.env.*
+*.secret
+*.pem
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+
+# Container and Kubernetes local artifacts
+k8s/*.local.yaml
