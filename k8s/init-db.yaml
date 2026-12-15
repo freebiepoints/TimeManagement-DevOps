@@ -1,0 +1,32 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: timemanager-init-db
+  namespace: timemanager
+spec:
+  backoffLimit: 4
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: init-db
+          image: ghcr.io/freebiepoints/timemanagement-devops@sha256:5c0d9e67ae2f2c08a2d3ff58fa59dd3921c8b34ec95cb2ff411de9758930eec7
+          command: [python, -m, app.init_db]
+          envFrom:
+            - configMapRef:
+                name: timemanager-config
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: timemanager-db
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql+psycopg://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):5432/$(DB_NAME)"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
