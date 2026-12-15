@@ -3,6 +3,21 @@
 Phase 1 is a minimal FastAPI and PostgreSQL application with CRUD endpoints for tasks and
 triage logs.
 
+## Local tool versions
+
+| Tool | Version |
+| --- | --- |
+| Git | 2.56.0.windows.1 |
+| Project Python (`.venv`) | 3.14.11 |
+| Docker client and server | 29.9.3 |
+| Minikube | 1.39.0 |
+| kubectl client | 1.36.1 |
+| Kustomize (bundled with kubectl) | 5.8.1 |
+
+Direct Python dependencies are pinned in `requirements.txt` and
+`requirements-runtime.txt`. Record the Kubernetes server version and
+StorageClass after starting the local cluster.
+
 ## Local setup
 
 Use Python 3.14. Create a virtual environment and install dependencies:
@@ -60,6 +75,34 @@ independent of the database. Restart the database with `docker start
 timemanager-db` after stopping it. `init_db` creates missing tables and adds the
 nullable calendar schedule column to an existing task table; other schema
 changes still require migrations.
+
+## Container image
+
+Build the multi-stage image and confirm its tag:
+
+```bash
+docker build -t timemanager:0.1.0 .
+docker image ls timemanager:0.1.0
+```
+
+For a disposable smoke test without PostgreSQL, start the image with a temporary
+SQLite database, initialize it, and verify the non-root user and health:
+
+```bash
+docker run -d --rm --name timemanager-image-test -p 127.0.0.1:8001:8000 \
+  -e DATABASE_URL=sqlite:////tmp/timemanager-smoke.db timemanager:0.1.0
+docker exec timemanager-image-test python -m app.init_db
+docker exec timemanager-image-test id
+curl -i http://127.0.0.1:8001/ready
+docker stop timemanager-image-test
+```
+
+The SQLite database is discarded when the container stops. This is only an
+image smoke test; use PostgreSQL to demonstrate persistent application data.
+For a containerized PostgreSQL connection, provide a `DATABASE_URL` reachable
+from the container: `localhost` inside a container refers to that container,
+not the host database. Initialize the database before serving application
+requests; the image does not run schema initialization automatically.
 
 ## Tests
 

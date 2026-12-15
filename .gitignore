@@ -1,5 +1,6 @@
 # Local project context
 Context.md
+evidence/*
 
 # Python
 __pycache__/
