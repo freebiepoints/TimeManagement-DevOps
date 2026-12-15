@@ -9,14 +9,15 @@ triage logs.
 | --- | --- |
 | Git | 2.56.0.windows.1 |
 | Project Python (`.venv`) | 3.14.11 |
-| Docker client and server | 29.9.3 |
+| Docker client and server | 29.10.2 |
 | Minikube | 1.39.0 |
 | kubectl client | 1.36.1 |
 | Kustomize (bundled with kubectl) | 5.8.1 |
+| Kubernetes server (Minikube) | 1.37.0 |
 
 Direct Python dependencies are pinned in `requirements.txt` and
-`requirements-runtime.txt`. Record the Kubernetes server version and
-StorageClass after starting the local cluster.
+`requirements-runtime.txt`. The Minikube cluster uses the default `standard`
+StorageClass, provided by `k8s.io/minikube-hostpath`.
 
 ## Local setup
 
