@@ -1,164 +1,139 @@
-# Adaptive Task & Triage Tracker API
+# Adaptive Task & Triage Tracker
 
-Phase 1 is a minimal FastAPI and PostgreSQL application with CRUD endpoints for tasks and
-triage logs.
+## Prerequisites and cluster
 
-## Local tool versions
+These instructions use Windows PowerShell and were tested with:
 
 | Tool | Version |
 | --- | --- |
 | Git | 2.56.0.windows.1 |
-| Project Python (`.venv`) | 3.14.11 |
+| Python | 3.14.11 |
 | Docker client and server | 29.10.2 |
 | Minikube | 1.39.0 |
-| kubectl client | 1.36.1 |
-| Kustomize (bundled with kubectl) | 5.8.1 |
-| Kubernetes server (Minikube) | 1.37.0 |
+| kubectl | 1.36.1 |
 
-Direct Python dependencies are pinned in `requirements.txt` and
-`requirements-runtime.txt`. The Minikube cluster uses the default `standard`
-StorageClass, provided by `k8s.io/minikube-hostpath`.
+The target cluster is a single-node Minikube cluster using the Docker driver,
+containerd, and Kubernetes **v1.37.0**. Its default `standard` StorageClass is
+provided by `k8s.io/minikube-hostpath`. Docker must be running, and internet
+access is required to pull the application and PostgreSQL images.
 
-## Local setup
+Clone this repository and run the remaining commands from its root:
 
-Use Python 3.14. Create a virtual environment and install dependencies:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
+```powershell
+git clone https://github.com/freebiepoints/TimeManagement-DevOps.git
+Set-Location TimeManagement-DevOps
+minikube start --profile minikube --driver=docker --kubernetes-version=v1.37.0
+kubectl config use-context minikube
+kubectl get nodes
+kubectl get storageclass
 ```
 
-Create a `.env` file in the project root. `.env` is ignored by Git and excluded
-from the Docker build context. Use the same password in `POSTGRES_PASSWORD` and
-`DATABASE_URL`; URL-encode special characters in the URL password.
+Confirm the node is Ready at v1.37.0 and `standard` is the default StorageClass
+before proceeding. Use a dedicated Minikube profile; the cleanup command below
+deletes the entire `minikube` profile and all workloads in it.
 
-```dotenv
-POSTGRES_USER=timemanager
-POSTGRES_PASSWORD=replace-with-a-local-password
-POSTGRES_DB=timemanager
-DATABASE_URL=postgresql+psycopg://timemanager:replace-with-a-local-password@localhost:5432/timemanager
+## Obtain the published image
+
+The application Deployment and database initialization Job reference this
+published GHCR image by immutable digest:
+
+```powershell
+docker pull ghcr.io/freebiepoints/timemanagement-devops@sha256:5c0d9e67ae2f2c08a2d3ff58fa59dd3921c8b34ec95cb2ff411de9758930eec7
 ```
 
-Start PostgreSQL, for example with Docker. The named volume preserves data when
-the container is recreated.
+The image is publicly pullable. Minikube uses its own container runtime, so it
+pulls the referenced image independently of the host Docker pull. If package
+visibility changes, configure an image pull Secret without committing
+credentials. Update the image digest in both `k8s\app.yaml` and
+`k8s\init-db.yaml` when deploying a different release.
 
-```bash
-docker volume create timemanager-db-data
-docker run -d --name timemanager-db --env-file .env \
-  -p 127.0.0.1:5432:5432 -v timemanager-db-data:/var/lib/postgresql/data \
-  postgres:17.6
-docker exec timemanager-db pg_isready -U timemanager -d timemanager
+## Create the Secret and deploy
+
+For a first deployment, create the namespace and non-sensitive configuration,
+then generate the PostgreSQL Secret locally:
+
+```powershell
+kubectl apply -f k8s\namespace.yaml
+kubectl apply -f k8s\configmap.yaml
+.\k8s\create-secret.ps1
 ```
 
-Wait until `pg_isready` reports that the server is accepting connections.
-`app.database` loads `DATABASE_URL` from `.env` when it starts. Initialize the
-tables once, then start the application:
+The script generates a random password in memory and sends it to Kubernetes
+without printing it or writing it to a local file. It does not replace an
+existing Secret. `k8s\secret.yaml.example` contains placeholders only; never
+commit real values. Kubernetes Secrets are not encrypted merely by being
+base64 encoded. Keep the existing Secret with its PVC: changing the Secret
+alone does not change the password stored in PostgreSQL.
 
-```bash
-python -m app.init_db
-uvicorn app.main:app --reload
+Deploy PostgreSQL, wait for it, initialize the schema, and then deploy the
+application. Run these commands in order and stop if any command fails:
+
+```powershell
+kubectl apply -f k8s\postgres.yaml
+kubectl -n timemanager rollout status statefulset/postgres --timeout=180s
+kubectl apply -f k8s\init-db.yaml
+kubectl -n timemanager wait --for=condition=complete job/timemanager-init-db --timeout=180s
+kubectl apply -f k8s\app.yaml
+kubectl -n timemanager rollout status deployment/timemanager --timeout=180s
 ```
 
-Open `http://127.0.0.1:8000/` for the interactive weekly calendar. It uses the
-same API and database as the task endpoints; scheduled dates and completion
-updates are saved to PostgreSQL. Use **Add sample week** in the calendar to
-populate it with example tasks. Open `http://127.0.0.1:8000/docs` for interactive
-API documentation. In another terminal, check the health endpoints:
+The initialization Job must finish before the application starts. On later
+deployments, reuse the existing Secret rather than running the creation script
+again. For a new release requiring initialization, run a new Job with the
+matching image before updating the Deployment.
 
-```bash
-curl -i http://127.0.0.1:8000/healthz
-curl -i http://127.0.0.1:8000/ready
+## Verify the deployment
+
+```powershell
+kubectl -n timemanager get pods,services,pvc
+kubectl -n timemanager get job timemanager-init-db
+kubectl -n timemanager rollout status statefulset/postgres --timeout=180s
+kubectl -n timemanager rollout status deployment/timemanager --timeout=180s
 ```
 
-`/ready` returns 503 when PostgreSQL cannot be reached; `/healthz` remains
-independent of the database. Restart the database with `docker start
-timemanager-db` after stopping it. `init_db` creates missing tables and adds the
-nullable calendar schedule column to an existing task table; other schema
-changes still require migrations.
+Expect two Ready application pods, one Ready PostgreSQL pod, a completed
+initialization Job, Services, and a Bound PostgreSQL PVC.
 
-## Container image
+## Access from the host
 
-Build the multi-stage image and confirm its tag:
+Keep this command running in a terminal:
 
-```bash
-docker build -t timemanager:0.1.0 .
-docker image ls timemanager:0.1.0
+```powershell
+kubectl -n timemanager port-forward service/timemanager 18080:8000
 ```
 
-For a disposable smoke test without PostgreSQL, start the image with a temporary
-SQLite database, initialize it, and verify the non-root user and health:
+Open `http://127.0.0.1:18080/`. Check readiness at
+`http://127.0.0.1:18080/ready`; it returns 503 when the database is
+unavailable. Stop port forwarding with Ctrl+C.
 
-```bash
-docker run -d --rm --name timemanager-image-test -p 127.0.0.1:8001:8000 \
-  -e DATABASE_URL=sqlite:////tmp/timemanager-smoke.db timemanager:0.1.0
-docker exec timemanager-image-test python -m app.init_db
-docker exec timemanager-image-test id
-curl -i http://127.0.0.1:8001/ready
-docker stop timemanager-image-test
+## Run tests
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m ruff check .
 ```
 
-The SQLite database is discarded when the container stops. This is only an
-image smoke test; use PostgreSQL to demonstrate persistent application data.
-For a containerized PostgreSQL connection, provide a `DATABASE_URL` reachable
-from the container: `localhost` inside a container refers to that container,
-not the host database. Initialize the database before serving application
-requests; the image does not run schema initialization automatically.
+The tests use SQLite and do not require a running PostgreSQL server.
 
-## Tests
+## Cleanup
 
-```bash
-python -m pytest -q
-ruff check .
+To remove the application and PostgreSQL workloads while retaining the
+database PVC and Secret:
+
+```powershell
+kubectl delete -f k8s\app.yaml
+kubectl delete -f k8s\init-db.yaml
+kubectl delete -f k8s\postgres.yaml
 ```
 
-The unit tests use an in-memory SQLite database and a simulated connectivity
-failure; run the `/ready` checks above to verify a real PostgreSQL connection.
+To delete the whole cluster, only after it is no longer needed:
 
-## GitHub Actions and image publication
+```powershell
+minikube delete --profile minikube
+```
 
-The CI workflow runs on pull requests targeting `main` and pushes to `main`.
-Ruff and pytest must pass before the image is built. Trivy displays all
-vulnerability severities, then blocks the workflow if any critical
-vulnerabilities are found, including unfixed findings. A successful push to
-`main` publishes the same scanned image to GHCR as
-`ghcr.io/<owner>/<repository>:sha-<full-commit-sha>`. Pull requests never
-publish. The publishing job alone receives package-write permission and uses
-GitHub's automatically provided `GITHUB_TOKEN`; no registry password is needed.
-Ensure GitHub Actions is enabled and allowed to write packages. New GHCR packages
-may be private; configure package visibility or authentication before pulling
-from another environment.
-
-The SHA tag identifies the source commit but is not registry-enforced
-immutable: a rerun could replace it. Use the pushed image's `sha256` digest when
-an immutable image reference is required. Vulnerability databases change over
-time, so a previously passing image may later fail the scan.
-
-To collect the CI evidence after committing and pushing this workflow:
-
-1. Open a pull request from `containerize-app` to `main`. In **Actions**, open
-   the run and capture the passing checks as `evidence/05-ci-pass.png`.
-2. On a separate temporary branch targeting `main`, deliberately add a failing
-   test, push it, and capture the failed test job and skipped downstream jobs
-   as `evidence/06-ci-fail-gate.png`. Remove the deliberate failure before
-   merging; do not break `main`.
-3. Expand **Show vulnerability summary** in a run to capture the Trivy severity
-   summary as `evidence/07-security-scan.png`. If critical findings or a scan
-   error block the run, resolve them and rerun rather than bypassing the gate.
-4. After a successful push or merge to `main`, open the repository's **Packages**
-   page and capture the published SHA-tagged image as
-   `evidence/08-registry-image.png`. A PR-only run cannot produce this image.
-
-Avoid displaying credentials in screenshots. Evidence files are currently
-ignored by Git; make the required reviewed screenshots trackable before
-submission.
-
-## Endpoints
-
-- `GET /` - interactive weekly calendar
-- `GET /healthz` - liveness without external dependencies
-- `GET /ready` - readiness with an active PostgreSQL connectivity check
-- `/tasks` - task CRUD
-- `/triage` - triage log CRUD
-- `GET /balance` - 10 points per completed task and 25 points per log with reason
-  `PIVOT` and `is_high_value_pivot` set to true
+**Warning:** deleting the profile removes all its workloads and local persistent
+data, including the PostgreSQL database, not just this application. Deleting the
+namespace or PVC also destroys the database data.

@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: timemanager-config
+  namespace: timemanager
+data:
+  DB_HOST: postgres
+  DB_NAME: timemanager
+  DB_USER: timemanager
