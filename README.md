@@ -115,6 +115,44 @@ ruff check .
 The unit tests use an in-memory SQLite database and a simulated connectivity
 failure; run the `/ready` checks above to verify a real PostgreSQL connection.
 
+## GitHub Actions and image publication
+
+The CI workflow runs on pull requests targeting `main` and pushes to `main`.
+Ruff and pytest must pass before the image is built. Trivy displays all
+vulnerability severities, then blocks the workflow if any critical
+vulnerabilities are found, including unfixed findings. A successful push to
+`main` publishes the same scanned image to GHCR as
+`ghcr.io/<owner>/<repository>:sha-<full-commit-sha>`. Pull requests never
+publish. The publishing job alone receives package-write permission and uses
+GitHub's automatically provided `GITHUB_TOKEN`; no registry password is needed.
+Ensure GitHub Actions is enabled and allowed to write packages. New GHCR packages
+may be private; configure package visibility or authentication before pulling
+from another environment.
+
+The SHA tag identifies the source commit but is not registry-enforced
+immutable: a rerun could replace it. Use the pushed image's `sha256` digest when
+an immutable image reference is required. Vulnerability databases change over
+time, so a previously passing image may later fail the scan.
+
+To collect the CI evidence after committing and pushing this workflow:
+
+1. Open a pull request from `containerize-app` to `main`. In **Actions**, open
+   the run and capture the passing checks as `evidence/05-ci-pass.png`.
+2. On a separate temporary branch targeting `main`, deliberately add a failing
+   test, push it, and capture the failed test job and skipped downstream jobs
+   as `evidence/06-ci-fail-gate.png`. Remove the deliberate failure before
+   merging; do not break `main`.
+3. Expand **Show vulnerability summary** in a run to capture the Trivy severity
+   summary as `evidence/07-security-scan.png`. If critical findings or a scan
+   error block the run, resolve them and rerun rather than bypassing the gate.
+4. After a successful push or merge to `main`, open the repository's **Packages**
+   page and capture the published SHA-tagged image as
+   `evidence/08-registry-image.png`. A PR-only run cannot produce this image.
+
+Avoid displaying credentials in screenshots. Evidence files are currently
+ignored by Git; make the required reviewed screenshots trackable before
+submission.
+
 ## Endpoints
 
 - `GET /` - interactive weekly calendar
